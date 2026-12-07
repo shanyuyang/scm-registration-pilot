@@ -9,6 +9,7 @@
   warnings.ALPHANUMERIC_READING_REVIEW = '英文字母已转换为读音，数字保留原样';
   warnings.READING_UNRESOLVED = '商品名中仍有无法转换的内容，请填写半角カナ';
   warnings.NON_ASCII_ENGLISH = '此字段需半角英文，仍有中文或日文时请人工修改';
+  warnings.DIMENSION_OVER_1M = '⚠ 尺寸超过 1m（100cm），请再次确认检品报告是否输入有误（如单位或小数点错误）';
   const readyStatuses = new Set(['EXTRACTED','CONVERTED','CROSS_CHECKED','DEFAULTED','MANUAL_CONFIRMED']);
   let accessCode = '';
   let settings, batch, activeJan, filter = 'all', selectedFiles = [], working = false;
@@ -52,7 +53,7 @@
     document.body.classList.toggle('busy', value);
     $('preview').disabled = value || !permitted('file.import') || !selectedFiles.length;
     $('preview').textContent = value ? '正在处理…' : '生成预览';
-    $('export').disabled = value || !batch || !permitted('file.export');
+    $('export-zip').disabled = value || !batch || !permitted('file.export');
     $('files').disabled = value || !permitted('file.import');
     $('record').disabled = value;
     $('normalize-names').disabled = value || !batch || !editable('商品名称');
@@ -96,8 +97,13 @@
       const item = current.fields[key];
       if (!matches(item, edits[key])) continue;
       const row = element('tr');
+      if (key === '単価') row.classList.add('price-row');
+      if (key === 'マージン') row.classList.add('margin-row');
       if (key.startsWith('インナーサイズ')) row.classList.add('inner-size');
+      if (key === 'インナー重量(Kg)') row.classList.add('inner-weight');
       if (key.startsWith('カートンサイズ')) row.classList.add('carton-size');
+      const hasDimAlert = item.status !== 'MANUAL_CONFIRMED' && item.warnings.includes('DIMENSION_OVER_1M');
+      if (hasDimAlert) row.classList.add('dimension-alert');
       const name = element('td','field-name');
       const savedBadge = badge(item.status);
       const editedBadge = badge('EDITED');
@@ -146,7 +152,7 @@
         details.append(evidence);
       }
       if (first) sourceCell.append(details);
-      if (item.status !== 'MANUAL_CONFIRMED') for (const warning of item.warnings) sourceCell.append(element('div','value-note',warnings[warning] || warning));
+      if (item.status !== 'MANUAL_CONFIRMED') for (const warning of item.warnings) sourceCell.append(element('div', warning === 'DIMENSION_OVER_1M' ? 'value-note alert-warn' : 'value-note', warnings[warning] || warning));
       input.oninput = () => {
         if (!editable(key)) return;
         if (input.value === initialValue) delete edits[key];
@@ -180,21 +186,33 @@
       box.append(element('strong','','检品报告 · ' + file.file_name),element('div','',file.template_version),element('code','','SHA-256 ' + file.sha256)); $('source-files').append(box);
     }
     $('record-errors').hidden = !current.errors.length; $('record-errors').textContent = current.errors.map(e => e.message).join('；');
+    const dimAlerts = settings.columns
+      .map(key => current.fields[key])
+      .filter(f => f && f.status !== 'MANUAL_CONFIRMED' && f.warnings.includes('DIMENSION_OVER_1M'))
+      .map(f => `${f.field_key}（${f.value}${f.target_unit || ''}）`);
+    const warnBox = $('record-warnings');
+    if (warnBox) {
+      warnBox.hidden = !dimAlerts.length;
+      warnBox.textContent = dimAlerts.length
+        ? '⚠ 尺寸异常警示：以下字段超过 1m（100cm）：' + dimAlerts.join('、') + '。请再次确认检品报告是否输入有误！'
+        : '';
+    }
     renderFields(); busy(working);
   }
   function workingCopy(item) {
-    return {supplier_code:item.supplier_code,fields:Object.fromEntries(Object.entries(item.fields).map(([key,field]) => [key,{value:field.value,status:field.status,manual_confirmed:field.history.some(h => h.action === 'MANUAL_CONFIRMED')}]))};
+    return {supplier_code:item.supplier_code,all_materials:item.all_materials || [],fields:Object.fromEntries(Object.entries(item.fields).map(([key,field]) => [key,{value:field.value,status:field.status,manual_confirmed:field.history.some(h => h.action === 'MANUAL_CONFIRMED')}]))};
   }
   function updateRecord(updated, current = record()) {
     for (const [key,item] of Object.entries(updated.fields)) {
       const original = current.fields[key];
       const sources = original.sources;
       const regenerated = item.history.some(h => ['DERIVED_CANDIDATE','NAME_CHANGED_REVIEW_REQUIRED'].includes(h.action));
-      const previousWarnings = regenerated ? original.warnings.filter(w => !['READING_REVIEW_REQUIRED','ALPHANUMERIC_READING_REVIEW','READING_UNRESOLVED','NAME_CHANGED_READING_REVIEW'].includes(w)) : original.warnings;
+      const baseWarnings = original.warnings.filter(w => w !== 'DIMENSION_OVER_1M');
+      const previousWarnings = regenerated ? baseWarnings.filter(w => !['READING_REVIEW_REQUIRED','ALPHANUMERIC_READING_REVIEW','READING_UNRESOLVED','NAME_CHANGED_READING_REVIEW'].includes(w)) : baseWarnings;
       const warnings = [...new Set([...previousWarnings,...item.warnings])];
       Object.assign(original,item,{sources,warnings});
     }
-    for (const key of ['ready','status','errors','pending_fields','factory_options']) current[key] = updated[key];
+    for (const key of ['ready','status','errors','pending_fields','factory_options','all_materials']) if (updated[key] !== undefined) current[key] = updated[key];
   }
   async function applyEdits(current) {
     const changes = current.edits;
@@ -209,16 +227,7 @@
       throw new Error(current.jan + ' · ' + error.message);
     }
   }
-  async function download() {
-    try {
-      for (const current of batch.records) await applyEdits(current);
-    } finally {
-      render();
-    }
-    const response = await request('/export.csv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({records:batch.records.map(workingCopy)})});
-    const url = URL.createObjectURL(await response.blob());
-    const link = element('a');
-    link.href = url;
+  function exportBaseName() {
     if (batch.records.length === 1) {
       const item = batch.records[0];
       const source = batch.files.find(file => file.jan === item.jan)?.file_name || '';
@@ -226,12 +235,103 @@
       const management = item.management_number || (source.includes('【') ? sourcePrefix : '');
       const product = item.fields['商品名称'].value;
       const filename = management + '【新商品登録資料】' + item.jan + product;
-      link.download = filename.replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().slice(0, 180) + '.csv';
-    } else {
-      link.download = '複数商品【新商品登録資料】.csv';
+      return filename.replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().slice(0, 180);
     }
+    return '複数商品【新商品登録資料】';
+  }
+  function collectExportIssues(records) {
+    const issues = [];
+    for (const current of records) {
+      const alerts = [];
+      for (const err of current.errors || []) {
+        if (err?.message) alerts.push(err.message);
+      }
+      const missing = [];
+      for (const key of settings.columns) {
+        const item = current.fields[key];
+        if (!item) continue;
+        if (item.status !== 'MANUAL_CONFIRMED' && item.warnings.includes('DIMENSION_OVER_1M')) {
+          alerts.push(`${key}（${item.value}${item.target_unit || ''}，超过1m）`);
+        }
+        if (item.status === 'CONFLICT') {
+          alerts.push(`${key}（来源冲突）`);
+        }
+        const val = String(displayValue(item) ?? '').trim();
+        if (!val) missing.push(key);
+      }
+      if (alerts.length || missing.length) {
+        issues.push({
+          jan: current.jan,
+          name: current.fields['商品名称']?.value || '',
+          alerts: [...new Set(alerts)],
+          missing,
+        });
+      }
+    }
+    return issues;
+  }
+  function confirmExportWithIssues(issues) {
+    const dialog = $('export-confirm-dialog');
+    if (!dialog || typeof dialog.showModal !== 'function') {
+      const text = issues.map(item => {
+        const lines = [item.jan + (item.name ? '（' + item.name + '）' : '')];
+        if (item.alerts.length) lines.push('错误/警示：' + item.alerts.join('；'));
+        if (item.missing.length) lines.push(`未填写（${item.missing.length}项）：` + item.missing.join('、'));
+        return lines.join('\n');
+      }).join('\n\n');
+      return Promise.resolve(window.confirm('检测到以下错误或未填写项，是否仍然继续导出？\n\n' + text));
+    }
+    const body = $('export-confirm-body');
+    body.replaceChildren();
+    for (const item of issues) {
+      const box = element('div', 'confirm-record');
+      box.append(element('div', 'confirm-record-title', item.jan + (item.name ? ' · ' + item.name : '')));
+      if (item.alerts.length) {
+        box.append(element('div', 'confirm-issue-err', '错误 / 警示：' + item.alerts.join('；')));
+      }
+      if (item.missing.length) {
+        box.append(element('div', 'confirm-issue-miss', `未填写（${item.missing.length}项）：` + item.missing.join('、')));
+      }
+      body.append(box);
+    }
+    return new Promise(resolve => {
+      const yesBtn = $('export-confirm-yes');
+      const noBtn = $('export-confirm-no');
+      const finish = answer => {
+        yesBtn.onclick = null;
+        noBtn.onclick = null;
+        dialog.oncancel = null;
+        if (dialog.open) dialog.close();
+        resolve(answer);
+      };
+      yesBtn.onclick = () => finish(true);
+      noBtn.onclick = () => finish(false);
+      dialog.oncancel = event => { event.preventDefault(); finish(false); };
+      dialog.showModal();
+    });
+  }
+  async function downloadZip() {
+    try {
+      for (const current of batch.records) await applyEdits(current);
+    } finally {
+      render();
+    }
+    const issues = collectExportIssues(batch.records);
+    if (issues.length) {
+      const confirmed = await confirmExportWithIssues(issues);
+      if (!confirmed) {
+        message('已取消导出，可补充或修正后再试。');
+        return;
+      }
+    }
+    const baseName = exportBaseName();
+    const response = await request('/export.zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({records:batch.records.map(workingCopy),filename:baseName,force:true})});
+    const url = URL.createObjectURL(await response.blob());
+    const link = element('a');
+    link.href = url;
+    link.download = baseName + '.zip';
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
-    message('登录资料 CSV 已下载。');
+    message('登录资料压缩包（Excel + CSV）已下载。');
   }
   $('files').onchange = event => { setFiles([...event.target.files]); event.target.value = ''; };
   const zone = $('dropzone');
@@ -292,7 +392,7 @@
     }
     message('已根据商品名自动生成读音并统一英文半角，可核对或修改。');
   });
-  $('export').onclick = () => action(download);
+  $('export-zip').onclick = () => action(downloadZip);
   async function enter(code) {
     if (!api) throw new Error('云端接口尚未配置。');
     accessCode = code.trim();
@@ -319,4 +419,3 @@
     }
   }
 })();
-
