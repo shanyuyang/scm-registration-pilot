@@ -154,7 +154,7 @@ summary { cursor: pointer; }
 .filters button:hover, .filters .selected { background: var(--teal-light); color: var(--teal); }
 .filters .selected { font-weight: 650; }
 
-.table-wrap { overflow: auto; max-height: max(280px, calc(100dvh - 250px)); }
+.table-wrap { overflow-x: clip; }
 table { width: 100%; min-width: 580px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; }
 th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 th { position: sticky; top: 0; z-index: 1; border-top: 1px solid var(--line); background: #f2f6f6; font-size: 11px; }
