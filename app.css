@@ -113,6 +113,14 @@ h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .workspace { margin-top: 10px; }
 .empty, .placeholder { padding: 22px 10px; text-align: center; color: var(--muted); font-size: 12px; }
 .review-header, .review-meta, .table-toolbar { flex-wrap: wrap; padding: 7px 10px; }
+.review-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #fff;
+  border-radius: 8px 8px 0 0;
+  box-shadow: 0 1px 0 var(--line);
+}
 .export-actions { display: flex; align-items: center; gap: 6px; }
 .product-heading { display: flex; flex: 1; flex-wrap: wrap; gap: 5px 8px; align-items: center; min-width: 180px; }
 .record-line { font-size: 11px; gap: 5px; }
@@ -157,7 +165,7 @@ summary { cursor: pointer; }
 .table-wrap { overflow-x: clip; }
 table { width: 100%; min-width: 580px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; }
 th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
-th { position: sticky; top: 0; z-index: 1; border-top: 1px solid var(--line); background: #f2f6f6; font-size: 11px; }
+th { position: sticky; top: 46px; z-index: 2; border-top: 1px solid var(--line); background: #f2f6f6; font-size: 11px; }
 th:nth-child(1) { width: 25%; }
 th:nth-child(2) { width: 34%; }
 td { vertical-align: middle; overflow-wrap: anywhere; }
@@ -290,7 +298,7 @@ td { vertical-align: middle; overflow-wrap: anywhere; }
   .upload-controls .button { width: 100%; }
   #pilot-login { display: flex; flex-direction: column; gap: 8px; }
   #pilot-code { margin: 0; width: 100%; }
-  .review-header { gap: 8px; }
+  .review-header { gap: 8px; position: static; box-shadow: none; }
   .record-line, .record-line select, .export-actions, .export-actions .button { width: 100%; }
   .table-toolbar { gap: 8px; }
   .filters { flex-wrap: wrap; }
